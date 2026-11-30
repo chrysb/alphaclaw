@@ -15,7 +15,7 @@ The image supplies dependencies; source mounts do not upgrade OpenClaw or npm
 dependencies. Rebuild the image after changing dependency pins. Use the supported
 Node version from the template Dockerfile.
 
-For OpenClaw 2026.10.6, use Node 24.22.1+ (24.x) or 26.12.1+.
+For the OpenClaw 2026.11.12 candidate, use Node 24.22.1+ (24.x) or 26.12.1+.
 Run the test suite on both supported runtime floors with
 `npm test -- --maxWorkers=2`; the migration tests execute real Doctor processes.
 Bounded concurrency keeps these subprocesses from oversubscribing local/CI hosts.
