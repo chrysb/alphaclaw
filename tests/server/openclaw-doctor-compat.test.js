@@ -6,6 +6,29 @@ const { findOpenclawPackage } = require("../../lib/server/openclaw-doctor-prefli
 const { runOpenclawDoctorPreflight } = require("../../lib/server/openclaw-doctor-preflight");
 
 describe("OpenClaw 11.12 Doctor preparation compatibility", () => {
+  it("retries the failing reference read under preparation without dropping config", async () => {
+    const source = fs.readFileSync(path.join(findOpenclawPackage().dir,
+      "dist/automatic-config-repair-O6pE635A.mjs"), "utf8");
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+    const runRead = (text) => {
+      const statement = text.slice(text.indexOf("const d=t?"), text.indexOf("const f=await", text.indexOf("const d=t?")));
+      return new AsyncFunction("t", "u", "e", "withPluginContracts", "__alphaclawPreparedRead",
+        "restoreDoctorConfigEnvRefs", "prepareDoctorConfigReferenceSource", statement + "return d;");
+    };
+    const config = { agents: { defaults: { heartbeat: { every: "30m" } } } };
+    let deferred = false;
+    let prepared = false;
+    const withContracts = async (fn) => { deferred = true; try { return await fn(); } finally { deferred = false; } };
+    const withPreparation = (fn) => { try { return fn(); } catch { prepared = true; return fn(); } };
+    const restore = (value) => {
+      if (!deferred || !prepared) throw new Error("Doctor source not prepared");
+      return value;
+    };
+    const args = [true, config, {}, withContracts, withPreparation, restore, (e) => e];
+    await expect(runRead(source)(...args)).rejects.toThrow("not prepared");
+    await expect(runRead(patchDoctorConfigRepair(source))(...args)).resolves.toBe(config);
+    expect(config.agents.defaults.heartbeat.every).toBe("30m");
+  });
   it("wraps reference restoration in both deferred and preparation scopes", () => {
     const source = fs.readFileSync(path.join(findOpenclawPackage().dir,
       "dist/automatic-config-repair-O6pE635A.mjs"), "utf8");
