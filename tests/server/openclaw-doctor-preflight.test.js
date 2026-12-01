@@ -27,6 +27,59 @@ const kPackageInfo = {
 };
 
 describe("server/openclaw-doctor-preflight", () => {
+  it("does not run Doctor or mutate config when authorized lock recovery refuses", () => {
+    const { configPath, stateDir } = createConfig({ meta: { lastTouchedVersion: "2026.10.2" } });
+    const original = fs.readFileSync(configPath, "utf8");
+    const exec = vi.fn(() => { throw new Error("Gateway owner lease is still live"); });
+    expect(() => runOpenclawDoctorPreflight({
+      configPath, stateDir, packageInfo: kPackageInfo,
+      env: { ALPHACLAW_RECOVER_GATEWAY_LOCK: "1" }, execFileSyncImpl: exec,
+    })).toThrow("No migration was attempted");
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(exec.mock.calls[0][1][1]).toBe("gateway");
+    expect(fs.readFileSync(configPath, "utf8")).toBe(original);
+  });
+
+  it("migrates the retired heartbeat config from the failed Railway upgrade", () => {
+    const { configPath, stateDir } = createConfig({
+      meta: { lastTouchedVersion: "2026.10.2" },
+      gateway: { mode: "local" },
+      agents: { defaults: { heartbeat: { every: "30m" } } },
+    });
+    expect(runOpenclawDoctorPreflight({
+      configPath, stateDir,
+      env: { ...process.env, HOME: stateDir, OPENCLAW_HOME: stateDir },
+      stdio: "pipe",
+    })).toMatchObject({ ran: true, toVersion: "2026.11.12" });
+    expect(JSON.parse(fs.readFileSync(configPath, "utf8")).agents?.defaults?.heartbeat).toBeUndefined();
+  }, 180_000);
+
+  it("refuses recovery before changing config or invoking Doctor", () => {
+    const { configPath, stateDir } = createConfig({ agents: { defaults: { heartbeat: { every: "30m" } } } });
+    const original = fs.readFileSync(configPath, "utf8");
+    const exec = vi.fn(() => { throw new Error("Gateway owner lease is still live"); });
+    expect(() => runOpenclawDoctorPreflight({ configPath, stateDir,
+      env: { ALPHACLAW_RECOVER_GATEWAY_LOCK: "1" },
+      packageInfo: kPackageInfo, execFileSyncImpl: exec,
+    })).toThrow("No migration was attempted");
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(fs.readFileSync(configPath, "utf8")).toBe(original);
+  });
+
+  it("recovers an operator-authorized lock before Doctor and config validation", () => {
+    const { configPath, stateDir } = createConfig({ agents: { defaults: { heartbeat: { every: "30m" } } } });
+    const exec = vi.fn((_bin, args) => {
+      if (args[2] === "recover-lock") return JSON.stringify(args.includes("--confirm")
+        ? { recovered: true, removed: 1 } : { present: true, confirmation: "a".repeat(64) });
+      if (args[1] === "doctor") fs.writeFileSync(configPath, JSON.stringify({ agents: { defaults: {} } }));
+    });
+    expect(runOpenclawDoctorPreflight({ configPath, stateDir,
+      env: { ALPHACLAW_RECOVER_GATEWAY_LOCK: "1" },
+      packageInfo: kPackageInfo, execFileSyncImpl: exec,
+    })).toMatchObject({ ran: true, changed: true });
+    expect(exec.mock.calls.map(([, args]) => args[1])).toEqual(["gateway", "gateway", "doctor", "config"]);
+  });
+
   it("validates persisted exec approvals policies before trusting SQLite", () => {
     expect(
       isValidExecApprovalsPolicy({
