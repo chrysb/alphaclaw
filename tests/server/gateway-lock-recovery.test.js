@@ -1,6 +1,33 @@
 const { recoverGatewayLockOnStart } = require("../../lib/server/gateway-lock-recovery");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const { createHash } = require("node:crypto");
+const { findOpenclawPackage, resolveOpenclawCliPath } = require("../../lib/server/openclaw-doctor-preflight");
 
 describe("Gateway lock startup recovery", () => {
+  it("recovers an unchanged legacy lock through the real OpenClaw CLI", () => {
+    const stateDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "alphaclaw-lock-recovery-")));
+    const configPath = path.join(stateDir, "openclaw.json");
+    fs.writeFileSync(configPath, JSON.stringify({ gateway: { mode: "local" } }));
+    const lockDir = path.join(stateDir, "tmp", `openclaw-${process.getuid()}`);
+    fs.mkdirSync(lockDir, { recursive: true });
+    const hash = createHash("sha256").update(configPath).digest("hex").slice(0, 8);
+    const lockPath = path.join(lockDir, `gateway.${hash}.lock`);
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: 2147483647, createdAt: "2026-01-01T00:00:00Z", configPath, role: "gateway" }));
+    try {
+      expect(recoverGatewayLockOnStart({
+        cliPath: resolveOpenclawCliPath(findOpenclawPackage()),
+        env: { ...process.env, HOME: stateDir, OPENCLAW_HOME: stateDir,
+          OPENCLAW_CONFIG_PATH: configPath, OPENCLAW_STATE_DIR: stateDir,
+          VITEST: "", NODE_ENV: "production", ALPHACLAW_RECOVER_GATEWAY_LOCK: "1" },
+      })).toMatchObject({ recovered: true });
+      expect(fs.existsSync(lockPath)).toBe(false);
+    } finally {
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  }, 60000);
+
   const confirmation = "a".repeat(64);
   const options = (execFileSyncImpl, enabled = "1") => ({
     cliPath: "/app/openclaw.mjs",

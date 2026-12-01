@@ -48,7 +48,8 @@ describe("server/openclaw-doctor-preflight", () => {
     });
     expect(runOpenclawDoctorPreflight({
       configPath, stateDir,
-      env: { ...process.env, HOME: stateDir, OPENCLAW_HOME: stateDir },
+      env: { ...process.env, HOME: stateDir, OPENCLAW_HOME: stateDir,
+        VITEST: "", NODE_ENV: "production", ALPHACLAW_RECOVER_GATEWAY_LOCK: "1" },
       stdio: "pipe",
     })).toMatchObject({ ran: true, toVersion: "2026.11.12" });
     expect(JSON.parse(fs.readFileSync(configPath, "utf8")).agents?.defaults?.heartbeat).toBeUndefined();
