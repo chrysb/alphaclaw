@@ -50,6 +50,7 @@ const {
 const {
   migrateManagedInternalFiles,
 } = require("../lib/server/internal-files-migration");
+const { buildSystemCronFile } = require("../lib/server/onboarding/cron");
 const { assertSupportedNodeVersion } = require("../lib/node-runtime");
 
 const kUsageTrackerPluginPath = path.resolve(
@@ -320,7 +321,7 @@ const runGitSync = () => {
     return 1;
   }
   if (!fs.existsSync(path.join(openclawDir, ".git"))) {
-    console.error("[alphaclaw] No git repository at /data/.openclaw");
+    console.error(`[alphaclaw] No git repository at ${openclawDir}`);
     return 1;
   }
 
@@ -728,12 +729,11 @@ if (fs.existsSync(hourlyGitSyncPath)) {
         "[alphaclaw] System cron setup skipped by ALPHACLAW_SKIP_SYSTEM_CRON_INSTALL",
       );
     } else if (cronEnabled) {
-      const cronContent = [
-        "SHELL=/bin/bash",
-        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        `${cronSchedule} root bash "${hourlyGitSyncPath}" >> /var/log/openclaw-hourly-sync.log 2>&1`,
-        "",
-      ].join("\n");
+      const cronContent = buildSystemCronFile({
+        schedule: cronSchedule,
+        scriptPath: hourlyGitSyncPath,
+        rootDir,
+      });
       fs.writeFileSync(cronFilePath, cronContent, { mode: 0o644 });
       console.log("[alphaclaw] System cron entry installed");
     } else {

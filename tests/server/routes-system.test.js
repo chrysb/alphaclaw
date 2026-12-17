@@ -708,6 +708,10 @@ describe("server/routes/system", () => {
       expect.stringContaining('*/15 * * * * root bash "/tmp/openclaw/.alphaclaw/hourly-git-sync.sh"'),
       expect.objectContaining({ mode: 0o644 }),
     );
+    const cronCall = deps.fs.writeFileSync.mock.calls.find(
+      ([target]) => target === "/etc/cron.d/openclaw-hourly-sync",
+    );
+    expect(cronCall?.[1]).toContain("ALPHACLAW_ROOT_DIR=");
     expect(res.body.ok).toBe(true);
   });
 

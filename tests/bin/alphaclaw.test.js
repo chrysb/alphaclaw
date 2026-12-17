@@ -475,4 +475,111 @@ Module._load = function patchedLoad(request, parent, isMain) {
     expect(fs.lstatSync(compatPath).isDirectory()).toBe(true);
     expect(fs.existsSync(path.join(compatPath, "config.json"))).toBe(true);
   });
+
+  it("writes ALPHACLAW_ROOT_DIR into the hourly-sync cron file on boot", () => {
+    const preloadPath = path.join(tmpDir, "capture-cron-write.js");
+    const capturePath = path.join(tmpDir, "captured-cron.txt");
+    const internalDir = path.join(tmpDir, ".openclaw", ".alphaclaw");
+    fs.mkdirSync(internalDir, { recursive: true });
+    fs.writeFileSync(path.join(internalDir, "hourly-git-sync.sh"), "#!/bin/bash\n", {
+      mode: 0o755,
+    });
+    fs.writeFileSync(
+      preloadPath,
+      `
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const Module = require("module");
+const childProcess = require("child_process");
+
+const realLoad = Module._load;
+const realCopyFileSync = fs.copyFileSync;
+const realWriteFileSync = fs.writeFileSync;
+const realUnlinkSync = fs.unlinkSync;
+const realChmodSync = fs.chmodSync;
+
+const capturePath = process.env.ALPHACLAW_CAPTURE_CRON_PATH;
+const testHome = process.env.ALPHACLAW_TEST_HOME;
+if (testHome) os.homedir = () => testHome;
+
+childProcess.execSync = () => "";
+fs.copyFileSync = (src, dest, ...rest) => {
+  const target = String(dest || "");
+  if (target.startsWith("/usr/local/bin/") || target.startsWith("/etc/cron.d/")) return;
+  return realCopyFileSync(src, dest, ...rest);
+};
+fs.writeFileSync = (targetPath, data, ...rest) => {
+  const target = String(targetPath || "");
+  if (target === "/etc/cron.d/openclaw-hourly-sync") {
+    realWriteFileSync(capturePath, String(data), "utf8");
+    return;
+  }
+  if (target.startsWith("/usr/local/bin/") || target.startsWith("/etc/cron.d/")) return;
+  return realWriteFileSync(targetPath, data, ...rest);
+};
+fs.unlinkSync = (targetPath, ...rest) => {
+  if (String(targetPath || "").startsWith("/etc/cron.d/")) return;
+  return realUnlinkSync(targetPath, ...rest);
+};
+fs.chmodSync = (targetPath, ...rest) => {
+  if (String(targetPath || "").startsWith("/usr/local/bin/")) return;
+  return realChmodSync(targetPath, ...rest);
+};
+Module._load = function patchedLoad(request, parent, isMain) {
+  const parentFile = String(parent && parent.filename ? parent.filename : "");
+  if (
+    (request === "../lib/server.js" || String(request || "").endsWith("/lib/server.js")) &&
+    parentFile.endsWith(path.join("bin", "alphaclaw.js"))
+  ) {
+    return {};
+  }
+  return realLoad.apply(this, arguments);
+};
+      `.trim(),
+    );
+
+    execSync(`node "${binPath}" start`, {
+      stdio: "pipe",
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        SETUP_PASSWORD: "test-password",
+        ALPHACLAW_ROOT_DIR: tmpDir,
+        ALPHACLAW_TEST_HOME: tmpHome,
+        ALPHACLAW_CAPTURE_CRON_PATH: capturePath,
+        NODE_OPTIONS: `--require=${preloadPath}`,
+      },
+    });
+
+    const cronContent = fs.readFileSync(capturePath, "utf8");
+    expect(cronContent).toContain(`ALPHACLAW_ROOT_DIR=${tmpDir}`);
+    expect(cronContent).toContain(
+      `0 * * * * root bash "${path.join(internalDir, "hourly-git-sync.sh")}"`,
+    );
+    expect(cronContent.endsWith("\n")).toBe(true);
+  });
+
+  it("reports the actual openclawDir path when git-sync finds no git repository", () => {
+    let output = "";
+    let status = 0;
+    try {
+      execSync(`node "${binPath}" git-sync -m "hourly sync"`, {
+        stdio: "pipe",
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          ALPHACLAW_ROOT_DIR: tmpDir,
+          GITHUB_TOKEN: "ghp_test",
+          GITHUB_WORKSPACE_REPO: "owner/repo",
+        },
+      });
+    } catch (error) {
+      status = error.status;
+      output = `${error.stdout || ""}${error.stderr || ""}`;
+    }
+
+    expect(status).toBe(1);
+    expect(output).toContain(`[alphaclaw] No git repository at ${path.join(tmpDir, ".openclaw")}`);
+  });
 });
